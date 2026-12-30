@@ -46,8 +46,9 @@ final class Monitor: NSObject, UNUserNotificationCenterDelegate {
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Checks GitHub for waiting runs")
         UNUserNotificationCenter.current().delegate = self
         enableStartAtLoginOnFirstLaunch()
+        // Separate tasks, because the permission request only returns once the user has answered it.
+        Task { await requestNotificationPermission() }
         Task {
-            await requestNotificationPermission()
             while true {
                 await refresh()
                 await updater.checkIfDue()
@@ -73,6 +74,8 @@ final class Monitor: NSObject, UNUserNotificationCenterDelegate {
         guard snapshot.updatedAt != nil else { return }
         let defaults = UserDefaults.standard
         let center = UNUserNotificationCenter.current()
+        // Without an answer to the permission request, items would be marked as notified but never shown.
+        guard await center.notificationSettings().authorizationStatus != .notDetermined else { return }
         let alreadyNotified = Set(defaults.stringArray(forKey: DefaultsKey.notifiedItems) ?? [])
         let (items, notified) = newItems(in: snapshot, notified: alreadyNotified)
         defaults.set(notified.sorted(), forKey: DefaultsKey.notifiedItems)
