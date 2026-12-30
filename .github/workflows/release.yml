@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number, for example 1.2.0
+        required: true
+
+permissions: {}
+
+concurrency: release
+
+jobs:
+  release:
+    name: Build and release
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version number
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 1.2.0"
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --silent 2>/dev/null; then
+            echo "::error::v$VERSION already exists"
+            exit 1
+          fi
+      - name: Test
+        run: mac/build.sh test
+      - name: Build
+        run: mac/build.sh zip "$VERSION"
+      - name: Publish
+        run: gh release create "v$VERSION" mac/Pawproval.zip --target "$GITHUB_SHA" --title "Pawproval $VERSION" --generate-notes
