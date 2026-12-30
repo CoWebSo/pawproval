@@ -120,6 +120,26 @@ expect(newerVersion("v9.0.0", than: "0") == nil, "a development build is never u
 let invalidTags = ["9.0.0", "v9.0", "v9.0.0-beta", "v9.0.0 --clobber"]
 expect(invalidTags.allSatisfy { newerVersion($0, than: "1.1.0") == nil }, "tags that are not a version are ignored")
 
+// MARK: - Checking for updates
+
+/// Returns the state right after a manual check, before the result disappears again.
+@MainActor func manualCheck(latestRelease: String?) async -> (available: String?, result: Updater.ManualCheck?) {
+    let responses = latestRelease.map { ["/repos/CoWebSo/pawproval/releases/latest": #"{"tag_name": "\#($0)"}"#] }
+    let updater = Updater(FakeGitHub(responses ?? [:]), installedVersion: "1.0.0")
+    let check = Task { await updater.checkNow() }
+    while updater.manualCheck == nil && updater.availableVersion == nil { await Task.yield() }
+    while updater.manualCheck == .running { await Task.yield() }
+    check.cancel()
+    return (updater.availableVersion, updater.manualCheck)
+}
+
+let withUpdate = await manualCheck(latestRelease: "v1.1.0")
+expect(withUpdate.available == "1.1.0" && withUpdate.result == nil, "a manual check offers a newer release")
+let withoutUpdate = await manualCheck(latestRelease: "v1.0.0")
+expect(withoutUpdate.available == nil && withoutUpdate.result == .upToDate, "a manual check says if the app is up to date")
+let failedCheck = await manualCheck(latestRelease: nil)
+expect(failedCheck.available == nil && failedCheck.result == .failed, "a manual check says if it failed")
+
 // MARK: - Reader
 
 actor FakeGitHub: GitHubAPI {
