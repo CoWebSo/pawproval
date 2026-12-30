@@ -47,7 +47,7 @@ The app is installed to `~/Applications` and starts at login. You can turn that 
 
 You can also download `Pawproval.zip` from the [releases](https://github.com/CoWebSo/pawproval/releases). The app isn't notarised by Apple, so macOS blocks the first launch of a downloaded copy. Allow it in System Settings under Privacy & Security.
 
-New versions show up in the panel and are installed with one click. To uninstall, quit the app and delete it.
+New versions show up in the panel and are installed with one click. Pawproval checks for them once an hour, or when you click the version number. To uninstall, quit the app and delete it.
 
 ## Privacy and access
 

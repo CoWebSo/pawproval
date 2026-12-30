@@ -10,22 +10,50 @@ final class Updater {
     private nonisolated static let repository = "CoWebSo/pawproval"
     private static let checkInterval: TimeInterval = 3600
 
+    /// The state of a check started by the user.
+    enum ManualCheck { case running, upToDate, failed }
+
     private(set) var availableVersion: String?
+    /// Nil again a few seconds after the check has finished.
+    private(set) var manualCheck: ManualCheck?
     private(set) var isInstalling = false
     private(set) var errorMessage: String?
     @ObservationIgnored private var nextCheck = Date.distantPast
     @ObservationIgnored private let api: any GitHubAPI
+    @ObservationIgnored private let installedVersion: String
 
-    init(_ api: any GitHubAPI) { self.api = api }
+    init(_ api: any GitHubAPI, installedVersion: String = Updater.currentVersion) {
+        self.api = api
+        self.installedVersion = installedVersion
+    }
 
     private struct Release: Decodable { let tagName: String }
 
     /// Checks once an hour. A failed check is ignored, because the next one will do.
     func checkIfDue() async {
         guard Date.now >= nextCheck else { return }
+        try? await check()
+    }
+
+    /// Checks right away and shows the result, even if there is nothing new.
+    func checkNow() async {
+        guard manualCheck == nil else { return }
+        manualCheck = .running
+        do {
+            try await check()
+            manualCheck = availableVersion == nil ? .upToDate : nil
+        } catch {
+            manualCheck = .failed
+        }
+        guard manualCheck != nil else { return }
+        try? await Task.sleep(for: .seconds(3))
+        manualCheck = nil
+    }
+
+    private func check() async throws {
         nextCheck = .now + Self.checkInterval
-        guard let latest: Release = try? await api.get("/repos/\(Self.repository)/releases/latest") else { return }
-        availableVersion = newerVersion(latest.tagName, than: Self.currentVersion)
+        let latest: Release = try await api.get("/repos/\(Self.repository)/releases/latest")
+        availableVersion = newerVersion(latest.tagName, than: installedVersion)
     }
 
     func install() async {

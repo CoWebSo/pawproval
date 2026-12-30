@@ -62,8 +62,18 @@ private struct PanelFooter: View {
                 .buttonStyle(.link)
                 .foregroundStyle(Palette.text)
                 .fontWeight(.semibold)
+        } else if let check = monitor.updater.manualCheck {
+            switch check {
+            case .running: Text("Checking…")
+            case .upToDate: Text("Up to date")
+            case .failed: Text("Couldn’t check for updates")
+            }
+        } else if Updater.currentVersion == "0" {
+            Text("Development build")
         } else {
-            Text(Updater.currentVersion == "0" ? "Development build" : "Version \(Updater.currentVersion)")
+            Button("Version \(Updater.currentVersion)") { Task { await monitor.updater.checkNow() } }
+                .buttonStyle(.link)
+                .help("Check for updates")
         }
     }
 }
