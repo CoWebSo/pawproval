@@ -69,10 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private var statusIcon: NSImage {
-        if monitor.connectionError != nil { return CatIcon.asleep }
-        if monitor.waitingCount > 0 { return CatIcon.looking }
-        if monitor.updater.availableVersion != nil { return CatIcon.updateAvailable }
-        return CatIcon.awake
+        if monitor.connectionError != nil { return PawIcon.disconnected }
+        if monitor.waitingCount > 0 { return PawIcon.waiting }
+        if monitor.updater.availableVersion != nil { return PawIcon.updateAvailable }
+        return PawIcon.idle
     }
 
     @objc private func togglePopover() {

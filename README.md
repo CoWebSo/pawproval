@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.svg" width="160" alt="A ginger cat sitting in front of a closed door">
+<img src="docs/icon.svg" width="160" alt="A ginger cat looking up at a red stamp with a paw print">
 
 # Pawproval
 
@@ -20,12 +20,12 @@ Pawproval checks every repository you have access to and lists two things:
 
 You get a notification for each new entry. Clicking an entry opens the run on GitHub, where you approve it.
 
-| | The cat is |
+| In the menu bar | |
 |:-:|---|
-| <img src="docs/cat-awake.svg" width="36" alt=""> | awake: nothing is waiting |
-| <img src="docs/cat-looking.svg" width="36" alt=""> | looking at the number: something is waiting |
-| <img src="docs/cat-update.svg" width="36" alt=""> | looking at an arrow: a new version is available |
-| <img src="docs/cat-asleep.svg" width="36" alt=""> | asleep: GitHub can't be read, open the panel to see why |
+| <img src="docs/paw.svg" width="36" alt="A paw print"> | Nothing is waiting |
+| <img src="docs/paw-waiting.svg" width="36" alt="A stamp with a paw print"> | Something is waiting; the number next to it says how many |
+| <img src="docs/paw-update.svg" width="36" alt="A paw print with an arrow"> | A new version is available |
+| <img src="docs/paw-offline.svg" width="36" alt="A crossed-out paw print"> | GitHub can't be read, open the panel to see why |
 
 ## Install
 

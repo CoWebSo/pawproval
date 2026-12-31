@@ -45,10 +45,13 @@ enum Icon {
         "M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm1.5 0a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm10.28-1.72-4.5 4.5a.75.75 0 0 1-1.06 0l-2-2a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l1.47 1.47 3.97-3.97a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Z",
         box: 16, size: 24)
 
-    fileprivate static func template(_ path: String, box: Int, size: CGFloat = 16, opacity: Double = 1) -> NSImage {
+    private static func template(_ path: String, box: CGFloat, size: CGFloat = 16) -> NSImage {
+        template(svg: #"<path fill-rule="evenodd" d="\#(path)"/>"#, viewBox: "0 0 \(box) \(box)", size: size)
+    }
+
+    fileprivate static func template(svg content: String, viewBox: String, size: CGFloat) -> NSImage {
         let svg = """
-            <svg xmlns="http://www.w3.org/2000/svg" width="\(box)" height="\(box)" viewBox="0 0 \(box) \(box)">\
-            <path fill-rule="evenodd" opacity="\(opacity)" d="\(path)"/></svg>
+            <svg xmlns="http://www.w3.org/2000/svg" width="\(size)" height="\(size)" viewBox="\(viewBox)">\(content)</svg>
             """
         let image = NSImage(data: Data(svg.utf8)) ?? NSImage()
         image.size = NSSize(width: size, height: size)
@@ -57,31 +60,39 @@ enum Icon {
     }
 }
 
-/// The cat in the menu bar. The same drawings are in docs as SVG files.
+/// The paw print in the menu bar. The same drawings are in docs as SVG files.
 @MainActor
-enum CatIcon {
-    static let awake = icon(eyes + slitPupils + paws)
-    /// Looks at the number next to it.
-    static let looking = icon(eyes + pupilsRight + paws)
-    static let asleep = icon(closedEyes + paws, opacity: 0.6)
-    static let updateAvailable = icon(eyes + pupilsDown + arrow)
+enum PawIcon {
+    static let idle = icon(path(toes + pad))
+    /// The print as a stamp, next to the number of waiting runs.
+    static let waiting = icon(path(stamp), viewBox: "0 0 18 18")
+    static let updateAvailable = icon(path(toes + arrow))
+    static let disconnected = icon("""
+        <clipPath id="sides"><path d="\(besideSlash)"/></clipPath><g clip-path="url(#sides)" opacity=".55">\(path(toes + pad))</g>\
+        <path stroke="#000" stroke-width="1.7" stroke-linecap="round" d="M1.6 16.8L15.8 1.2"/>
+        """)
 
-    private static func icon(_ details: String, opacity: Double = 1) -> NSImage {
-        Icon.template(door + knob + cat + nose + details, box: 32, size: 18, opacity: opacity)
+    private static func icon(_ content: String, viewBox: String = "-0.3 0 18 18") -> NSImage {
+        Icon.template(svg: content, viewBox: viewBox, size: 18)
     }
 
-    private static let door = "M5.5 .5H26.5a1.5 1.5 0 0 1 1.5 1.5V29.6H30a.95.95 0 0 1 0 1.9H2a.95.95 0 0 1 0-1.9H4V2A1.5 1.5 0 0 1 5.5 .5Z"
-    private static let knob = "M22.85 19.4a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0 -3.5 0Z"
-    private static let cat = """
-        M14 10.6C14.9 10.6 15.6 10.4 16.1 10L18.3 6.5Q19.1 5.3 19.6 6.7L20.9 11.4C22 13.6 22 17.6 20.3 19.7C19.7 20.4 19.2 20.9 19.1 21.4\
-        C21 23 22.2 24.8 22.4 26.6H24.3a1.5 1.5 0 0 1 0 3H5.6C5.6 26.4 6.7 23.4 8.9 21.4C8.8 20.9 8.3 20.4 7.7 19.7C6 17.6 6 13.6 7.1 11.4L8.4 6.7Q8.9 5.3 9.7 6.5L11.9 10C12.4 10.4 13.1 10.6 14 10.6Z
+    private static func path(_ data: String) -> String { #"<path fill-rule="evenodd" d="\#(data)"/>"# }
+
+    private static let besideSlash = "M-1 16.4L14.8 -1H-1ZM2.6 19L19 .95V19Z"
+    private static let toes = """
+        M0.67 8.57C-0.11 7.26 0.05 5.74 1 5.19C1.94 4.64 3.32 5.28 4.08 6.59C4.86 7.9 4.7 9.42 3.76 9.97C2.81 10.53 1.43 9.88 0.67 8.57Z\
+        M4.42 3.33C4.17 1.83 4.86 0.47 5.94 0.29C7.02 0.13 8.08 1.21 8.33 2.73C8.56 4.22 7.87 5.58 6.81 5.77C5.73 5.93 4.65 4.85 4.42 3.33Z\
+        M9.07 2.73C9.32 1.21 10.38 0.13 11.46 0.29C12.54 0.47 13.23 1.83 12.98 3.33C12.75 4.85 11.67 5.93 10.59 5.77C9.53 5.58 8.84 4.22 9.07 2.73Z\
+        M13.32 6.59C14.08 5.28 15.46 4.64 16.4 5.19C17.35 5.74 17.51 7.26 16.73 8.57C15.97 9.88 14.59 10.53 13.65 9.97C12.7 9.42 12.54 7.9 13.32 6.59Z
         """
-    private static let nose = "M13.1 18.9h1.8l-.9 1.1Z"
-    private static let paws = "M13.35 29.6V27a.65.65 0 0 1 1.3 0v2.6Z"
-    private static let arrow = "M12.5 21.9h3v3.3h2.5l-4 4-4-4h2.5Z"
-    private static let eyes = "M7.25 15.5a3.1 3.1 0 1 0 6.2 0a3.1 3.1 0 1 0 -6.2 0ZM14.55 15.5a3.1 3.1 0 1 0 6.2 0a3.1 3.1 0 1 0 -6.2 0Z"
-    private static let closedEyes = "M7.25 14.9a3.1 3.1 0 0 0 6.2 0h-1.6a1.5 1.5 0 0 1 -3 0ZM14.55 14.9a3.1 3.1 0 0 0 6.2 0h-1.6a1.5 1.5 0 0 1 -3 0Z"
-    private static let slitPupils = "M10.35 12.9Q12.65 15.5 10.35 18.1Q8.05 15.5 10.35 12.9ZM17.65 12.9Q19.95 15.5 17.65 18.1Q15.35 15.5 17.65 12.9Z"
-    private static let pupilsRight = "M9.9 15.5a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0 -3.5 0ZM17.2 15.5a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0 -3.5 0Z"
-    private static let pupilsDown = "M8.75 16.9a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0ZM16.05 16.9a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0Z"
+    private static let pad = "M8.7 9.4C11.6 9.4 13.99 10.99 15.05 13.36C16.11 15.75 15.05 17.59 13.18 17.59C12.15 17.59 11.74 16.81 10.95 16.81C10.15 16.81 9.76 17.59 8.7 17.59C7.64 17.59 7.25 16.81 6.45 16.81C5.66 16.81 5.27 17.59 4.22 17.59C2.35 17.59 1.29 15.75 2.35 13.36C3.41 10.99 5.8 9.4 8.7 9.4Z"
+    private static let arrow = "M6.89 8.3L10.51 8.3L10.51 13L13 13L8.7 17.7L4.4 13L6.89 13Z"
+    private static let stamp = """
+        M0 9C0 4.03 4.03 0 9 0C13.97 0 18 4.03 18 9C18 13.97 13.97 18 9 18C4.03 18 0 13.97 0 9Z\
+        M3.05 10.06C2.27 9.22 2.15 8.09 2.76 7.54C3.36 6.99 4.47 7.24 5.23 8.08C6 8.92 6.12 10.06 5.52 10.61C4.91 11.16 3.81 10.9 3.05 10.06Z\
+        M4.97 5.64C4.56 4.59 4.85 3.49 5.61 3.19C6.38 2.9 7.32 3.53 7.74 4.6C8.14 5.65 7.85 6.75 7.1 7.05C6.34 7.34 5.38 6.72 4.97 5.64Z\
+        M8.28 4.48C8.23 3.33 8.83 2.38 9.65 2.33C10.47 2.29 11.18 3.18 11.23 4.31C11.3 5.46 10.68 6.42 9.86 6.47C9.06 6.5 8.34 5.61 8.28 4.48Z\
+        M11.99 6.65C12.34 5.57 13.25 4.88 14.03 5.14C14.8 5.4 15.16 6.48 14.79 7.56C14.44 8.64 13.53 9.33 12.75 9.07C11.98 8.81 11.62 7.73 11.99 6.65Z\
+        M9.05 9.42C11.17 8.97 13.16 9.76 14.31 11.33C15.45 12.91 14.96 14.42 13.6 14.71C12.84 14.87 12.42 14.36 11.85 14.49C11.26 14.61 11.09 15.24 10.32 15.41C9.55 15.57 9.14 15.06 8.55 15.19C7.98 15.31 7.81 15.94 7.04 16.11C5.68 16.4 4.62 15.21 5.02 13.3C5.42 11.4 6.93 9.87 9.05 9.42Z
+        """
 }
