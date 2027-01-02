@@ -140,15 +140,67 @@ expect(withoutUpdate.available == nil && withoutUpdate.result == .upToDate, "a m
 let failedCheck = await manualCheck(latestRelease: nil)
 expect(failedCheck.available == nil && failedCheck.result == .failed, "a manual check says if it failed")
 
+// MARK: - Signatures
+
+let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+let archive = folder.appending(path: "Pawproval.zip")
+let signature = folder.appending(path: "Pawproval.zip.sig")
+
+func makeKey(_ name: String) throws -> String {
+    let file = folder.appending(path: name).path
+    expect(try Shell.run("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", file) != nil, "the key \(name) is made")
+    return try String(contentsOfFile: file + ".pub", encoding: .utf8)
+}
+
+func sign(with key: String, purpose: String = "pawproval-release") throws {
+    try? FileManager.default.removeItem(at: signature)
+    let file = folder.appending(path: key).path
+    expect(try Shell.run("/usr/bin/ssh-keygen", "-q", "-Y", "sign", "-f", file, "-n", purpose, archive.path) != nil,
+           "the archive is signed with \(key) for \(purpose)")
+}
+
+let ourKey = try makeKey("ours")
+_ = try makeKey("theirs")
+func isSigned() throws -> Bool { try Updater.isSigned(archive, signature: signature, key: ourKey) }
+
+try Data("the app".utf8).write(to: archive)
+expect(try !isSigned(), "an update without a signature is refused")
+try sign(with: "theirs")
+expect(try !isSigned(), "an update signed with another key is refused")
+try sign(with: "ours", purpose: "something-else")
+expect(try !isSigned(), "a signature for another purpose is refused")
+try sign(with: "ours")
+expect(try isSigned(), "an update signed with our key is accepted")
+let builtInKey = try String(contentsOfFile: "release-key.pub", encoding: .utf8)
+expect(try !Updater.isSigned(archive, signature: signature, key: builtInKey), "the built-in key is not the test's")
+try Data("another app".utf8).write(to: archive)
+expect(try !isSigned(), "an update changed after signing is refused")
+expect(try Shell.run("/usr/bin/ssh-keygen", "-l", "-f", "release-key.pub") != nil, "the built-in key is usable")
+try FileManager.default.removeItem(at: folder)
+
+// MARK: - Rate limit
+
+func pause(_ statusCode: Int, retryAfter: String? = nil, hasRequestsLeft: Bool = true) -> TimeInterval? {
+    pauseEnd(statusCode: statusCode, retryAfter: retryAfter, hasRequestsLeft: hasRequestsLeft,
+             rateLimitReset: now + 900, now: now)?.timeIntervalSince(now)
+}
+expect(pause(403, hasRequestsLeft: false) == 900, "a used up limit pauses until it resets")
+expect(pause(429, retryAfter: "30") == 30, "GitHub's own waiting time is kept")
+expect(pause(429) == 60, "too many requests pause for a minute")
+expect(pause(403) == nil && pause(404, hasRequestsLeft: false) == nil, "other errors don't pause")
+
 // MARK: - Reader
 
 actor FakeGitHub: GitHubAPI {
-    let isNearRateLimit = false
+    var isNearRateLimit: Bool { requests.count >= requestsUntilNearLimit }
+    private let requestsUntilNearLimit: Int
     private(set) var requests: [String] = []
     private let responses: [String: String]
     private let isOffline: Bool
 
-    init(_ responses: [String: String] = [:], isOffline: Bool = false) {
+    init(_ responses: [String: String] = [:], isOffline: Bool = false, requestsUntilNearLimit: Int = .max) {
+        self.requestsUntilNearLimit = requestsUntilNearLimit
         self.responses = responses
         self.isOffline = isOffline
     }
@@ -158,7 +210,7 @@ actor FakeGitHub: GitHubAPI {
     func get<Value: Decodable & Sendable>(_ path: String) throws -> Value {
         requests.append(path)
         if isOffline { throw GitHubError("GitHub can’t be reached.", affectsEverything: true) }
-        // "/runs?per_page=50&status=queued" becomes "/runs queued", every other query is dropped.
+        // "/runs?per_page=100&status=queued" becomes "/runs queued", every other query is dropped.
         let key = path.replacing(#/\?.*status=/#, with: " ").replacing(#/\?.*/#, with: "")
         guard let json = responses[key] else { throw GitHubError("GitHub answered with status 404.") }
         return try JSONDecoder.github.decode(Value.self, from: Data(json.utf8))
@@ -183,10 +235,10 @@ let github = FakeGitHub([
     "/repos/acme/shop/actions/workflows": #"{"workflows": [{"id": 1, "name": "Deploy"}]}"#,
     "/repos/acme/no-workflows/actions/workflows": #"{"workflows": []}"#,
     "/repos/acme/unreadable/actions/workflows": #"{"workflows": [{"id": 2, "name": "Test"}]}"#,
-    "\(runsPath) waiting": #"{"workflow_runs": [\#(runJSON(7, "waiting"))]}"#,
-    "\(runsPath) queued": #"{"workflow_runs": [\#(runJSON(7, "waiting")), \#(runJSON(8, "queued"))]}"#,
-    "\(runsPath) in_progress": #"{"workflow_runs": []}"#,
-    "\(runsPath) pending": #"{"workflow_runs": []}"#,
+    "\(runsPath) waiting": #"{"total_count": 1, "workflow_runs": [\#(runJSON(7, "waiting"))]}"#,
+    "\(runsPath) queued": #"{"total_count": 2, "workflow_runs": [\#(runJSON(7, "waiting")), \#(runJSON(8, "queued"))]}"#,
+    "\(runsPath) in_progress": #"{"total_count": 0, "workflow_runs": []}"#,
+    "\(runsPath) pending": #"{"total_count": 0, "workflow_runs": []}"#,
     "\(runsPath)/7/jobs": """
         {"jobs": [{"name": "deploy", "status": "waiting", "created_at": "2026-12-29T10:05:00Z", "runner_name": null}]}
         """,
@@ -219,3 +271,42 @@ do {
 } catch {
     expect((error as? GitHubError)?.affectsEverything == true, "a refresh throws while GitHub can't be reached")
 }
+
+// MARK: - Many runs
+
+/// A repository with the given number of queued runs and, after them, one that waits for approval.
+func makeBusyGitHub(queued: Int, total: Int, requestsUntilNearLimit: Int = .max) -> FakeGitHub {
+    let ids = 1...queued
+    let waiting = queued + 1
+    var responses = [
+        "/user/repos": #"[{"full_name": "acme/shop", "archived": false, "permissions": {"push": true}}]"#,
+        "/repos/acme/shop/actions/workflows": #"{"workflows": [{"id": 1, "name": "Deploy"}]}"#,
+        "\(runsPath) queued": #"{"total_count": \#(total), "workflow_runs": [\#(ids.map { runJSON($0, "queued") }.joined(separator: ","))]}"#,
+        "\(runsPath) waiting": #"{"total_count": 1, "workflow_runs": [\#(runJSON(waiting, "waiting"))]}"#,
+        "\(runsPath) in_progress": #"{"total_count": 0, "workflow_runs": []}"#,
+        "\(runsPath) pending": #"{"total_count": 0, "workflow_runs": []}"#,
+    ]
+    for id in 1...waiting {
+        responses["\(runsPath)/\(id)/jobs"] = #"{"jobs": []}"#
+        responses["\(runsPath)/\(id)/pending_deployments"] =
+            id == waiting ? #"[{"environment": {"name": "production"}, "current_user_can_approve": true}]"# : "[]"
+    }
+    return FakeGitHub(responses, requestsUntilNearLimit: requestsUntilNearLimit)
+}
+
+let few = try await Reader(makeBusyGitHub(queued: 99, total: 99)).refresh()
+expect(few.isComplete && few.items.count == 1, "a hundred runs are read completely")
+
+let busyGitHub = makeBusyGitHub(queued: 100, total: 100)
+let busy = try await Reader(busyGitHub).refresh()
+expect(busy.items.map(\.targets) == [["production"]], "an approval is read before all other runs")
+expect(!busy.isComplete && busy.unreadableRepositories == ["acme/shop"], "runs that are left out are reported")
+expect(await busyGitHub.requests.count { $0.hasSuffix("pending_deployments") } == 100, "at most a hundred runs are read")
+
+let cut = try await Reader(makeBusyGitHub(queued: 3, total: 250)).refresh()
+expect(!cut.isComplete, "runs missing from GitHub's list are reported")
+
+let limitedGitHub = makeBusyGitHub(queued: 99, total: 99, requestsUntilNearLimit: 20)
+let limited = try await Reader(limitedGitHub).refresh()
+expect(!limited.isComplete, "a refresh that stops early is reported")
+expect(await limitedGitHub.requests.count < 40, "a refresh stops when the rate limit runs low")

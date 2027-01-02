@@ -77,12 +77,17 @@ final class Updater {
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: appURL, create: true)
         defer { try? fileManager.removeItem(at: folder) }
         let archive = folder.appending(path: "Pawproval.zip")
+        let signature = folder.appending(path: "Pawproval.zip.sig")
         let newApp = folder.appending(path: "Pawproval.app")
 
         guard try Shell.run(
-            Shell.ghPath(), "release", "download", "v\(version)",
-            "--repo", repository, "--pattern", archive.lastPathComponent, "--dir", folder.path) != nil
+            Shell.ghPath(), "release", "download", "v\(version)", "--repo", "github.com/\(repository)",
+            "--pattern", archive.lastPathComponent, "--pattern", signature.lastPathComponent, "--dir", folder.path) != nil
         else { throw UpdateError.downloadFailed }
+
+        guard let key = Bundle.main.url(forResource: "release-key", withExtension: "pub"),
+              try isSigned(archive, signature: signature, key: String(contentsOf: key, encoding: .utf8))
+        else { throw UpdateError.notSigned }
 
         guard try Shell.run("/usr/bin/ditto", "-x", "-k", archive.path, folder.path) != nil,
               try Shell.run("/usr/bin/codesign", "--verify", "--strict", newApp.path) != nil
@@ -94,6 +99,16 @@ final class Updater {
         else { throw UpdateError.unexpectedContent }
 
         _ = try fileManager.replaceItemAt(appURL, withItemAt: newApp)
+    }
+
+    /// Whether the release workflow signed the archive. Whoever can change a release on GitHub still lacks the
+    /// private half of the key.
+    nonisolated static func isSigned(_ archive: URL, signature: URL, key: String) throws -> Bool {
+        let signers = signature.appendingPathExtension("signers")
+        try #"pawproval namespaces="pawproval-release" \#(key)"#.write(to: signers, atomically: true, encoding: .utf8)
+        return try Shell.run(
+            "/usr/bin/ssh-keygen", "-Y", "verify", "-I", "pawproval", "-n", "pawproval-release",
+            "-f", signers.path, "-s", signature.path, input: archive) != nil
     }
 
     /// Quits and lets a small script open the new version. macOS can refuse that right after the app has quit,
@@ -112,11 +127,12 @@ final class Updater {
 }
 
 private enum UpdateError: LocalizedError {
-    case downloadFailed, damaged, unexpectedContent
+    case downloadFailed, notSigned, damaged, unexpectedContent
 
     var errorDescription: String? {
         switch self {
         case .downloadFailed: "The release couldn’t be downloaded."
+        case .notSigned: "The download isn’t signed by Pawproval’s makers."
         case .damaged: "The downloaded app is damaged."
         case .unexpectedContent: "The download isn’t the expected version of Pawproval."
         }

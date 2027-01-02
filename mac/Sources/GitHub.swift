@@ -34,6 +34,8 @@ actor GitHub: GitHubAPI {
     private var cache: [String: CachedResponse] = [:]
     private var remainingRequests = Int.max
     private var rateLimitReset = Date.distantPast
+    /// Nothing is sent before this, because GitHub asked to wait.
+    private var pausedUntil = Date.distantPast
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
@@ -44,6 +46,7 @@ actor GitHub: GitHubAPI {
     var isNearRateLimit: Bool { rateLimitReset > .now && remainingRequests < Self.reservedRequests }
 
     func get<Value: Decodable & Sendable>(_ path: String) async throws -> Value {
+        guard pausedUntil <= .now else { throw pauseError }
         let cached = cache[path]
         let request = try makeRequest(path, etag: cached?.etag)
 
@@ -55,7 +58,7 @@ actor GitHub: GitHubAPI {
         updateRateLimit(from: response)
 
         if response.statusCode == 304, let value = cached?.value as? Value { return value }
-        guard response.statusCode == 200 else { throw error(for: response.statusCode) }
+        guard response.statusCode == 200 else { throw error(for: response) }
 
         let value = try JSONDecoder.github.decode(Value.self, from: data)
         if let etag = response.value(forHTTPHeaderField: "ETag") {
@@ -88,25 +91,41 @@ actor GitHub: GitHubAPI {
         rateLimitReset = Date(timeIntervalSince1970: reset ?? 0)
     }
 
-    private func error(for statusCode: Int) -> GitHubError {
+    private var pauseError: GitHubError {
+        let time = pausedUntil.formatted(date: .omitted, time: .shortened)
+        return GitHubError("GitHub’s rate limit is used up. Pawproval tries again at \(time).", affectsEverything: true)
+    }
+
+    private func error(for response: HTTPURLResponse) -> GitHubError {
+        let statusCode = response.statusCode
         if statusCode == 401 {
             // Asks gh again next time, in case the user has signed in since.
             token = nil
             return GitHubError("GitHub rejected your login. Run “gh auth login”.", affectsEverything: true)
         }
-        if remainingRequests == 0 {
-            let time = rateLimitReset.formatted(date: .omitted, time: .shortened)
-            return GitHubError("GitHub’s hourly rate limit is used up. It resets at \(time).", affectsEverything: true)
+        if let end = pauseEnd(
+            statusCode: statusCode, retryAfter: response.value(forHTTPHeaderField: "Retry-After"),
+            hasRequestsLeft: remainingRequests > 0, rateLimitReset: rateLimitReset, now: .now) {
+            pausedUntil = end
+            return pauseError
         }
         return GitHubError("GitHub answered with status \(statusCode).")
     }
 
     private static func readToken() throws -> String {
-        guard let token = try Shell.run(Shell.ghPath(), "auth", "token"), !token.isEmpty else {
+        guard let token = try Shell.run(Shell.ghPath(), "auth", "token", "--hostname", "github.com"), !token.isEmpty else {
             throw GitHubError("You’re not signed in to the GitHub CLI. Run “gh auth login”.", affectsEverything: true)
         }
         return token
     }
+}
+
+/// Returns until when to send nothing, or nil if the response has nothing to do with a rate limit.
+func pauseEnd(statusCode: Int, retryAfter: String?, hasRequestsLeft: Bool, rateLimitReset: Date, now: Date) -> Date? {
+    guard statusCode == 403 || statusCode == 429 else { return nil }
+    if let seconds = retryAfter.flatMap(TimeInterval.init) { return now + seconds }
+    if !hasRequestsLeft { return max(rateLimitReset, now + 60) }
+    return statusCode == 429 ? now + 60 : nil
 }
 
 extension JSONDecoder {
