@@ -6,6 +6,9 @@
 
 A Mac menu bar app that tells you when a GitHub deployment is waiting for your approval.
 
+[![Tests](https://github.com/CoWebSo/pawproval/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/CoWebSo/pawproval/actions/workflows/test.yml)
+[![Release](https://github.com/CoWebSo/pawproval/actions/workflows/release.yml/badge.svg)](https://github.com/CoWebSo/pawproval/actions/workflows/release.yml)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
   <img src="docs/panel-light.png" width="420" alt="The panel lists a release waiting for approval and a deployment that is stuck">
