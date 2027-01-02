@@ -119,6 +119,12 @@ pre {
 code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 pre code { font: inherit; }
 
+.also { display: flex; align-items: center; gap: 1.1rem; text-decoration: none; }
+.also img { flex: none; width: 5rem; }
+.also strong { display: block; font-size: 1.1rem; text-decoration: underline; text-decoration-thickness: 0.06em; }
+.also:hover strong { text-decoration-thickness: 0.12em; }
+.also span { color: var(--ink); }
+
 footer {
   border-top: 0.06rem solid var(--line); color: var(--soft);
   padding-block: 1.6rem 2.2rem; font-size: 0.9rem;
@@ -196,6 +202,15 @@ pawproval/mac/build.sh latest</code></pre>
     <p>That token can usually do more than read. Pawproval only sends GET requests; you can check that in <a href="https://github.com/CoWebSo/pawproval/blob/main/mac/Sources/GitHub.swift"><code>GitHub.swift</code></a>, which contains every API call.</p>
     <p>Repositories are checked once a minute, and every 20 seconds while they have open runs. If the hourly rate limit is running low, Pawproval checks every 5 minutes.</p>
   </section>
+
+  <section>
+    <h2>You might also like</h2>
+    <a class="also" href="https://cowebso.github.io/purrserve/">
+      <img src="purrserve.svg" width="80" height="80" alt="">
+      <div><strong>Purrserve</strong><span>A Mac app that keeps an up-to-date mirror of your GitHub repositories on your own disk.</span></div>
+    </a>
+  </section>
+
   <section id="datenschutz">
     <h2>Privacy on this page</h2>
     <p>This page sets no cookies and has no tracking. It is hosted by GitHub Pages: GitHub receives your IP address to send you the page, and <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection">logs and stores it for security</a>, also on servers in the USA. What else GitHub does with it is in its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>.</p>
