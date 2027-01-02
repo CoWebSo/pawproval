@@ -11,22 +11,25 @@ permissions: {}
 
 concurrency: release
 
+env:
+  VERSION: ${{ inputs.version }}
+
 jobs:
-  release:
-    name: Build and release
+  # Runs code from the repository, so it gets neither the key nor the right to change anything.
+  build:
+    name: Test and build
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 10
     permissions:
-      contents: write
-    env:
-      VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check the version number
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::The version must look like 1.2.0"
@@ -40,5 +43,43 @@ jobs:
         run: mac/build.sh test
       - name: Build
         run: mac/build.sh zip "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: mac/Pawproval.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs nothing from the repository.
+  publish:
+    name: Sign and publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Holds the key. Limited to the branch main in the repository's settings.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+      - name: Sign
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key="$RUNNER_TEMP/release-key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$RELEASE_KEY" > "$key")
+          # With any other key, no installed Pawproval would accept the update.
+          expected="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/mac/release-key.pub?ref=$GITHUB_SHA" | cut -d' ' -f1,2)"
+          if [ "$(ssh-keygen -y -f "$key" | cut -d' ' -f1,2)" != "$expected" ]; then
+            echo "::error::RELEASE_KEY doesn't belong to mac/release-key.pub"
+            exit 1
+          fi
+          ssh-keygen -Y sign -f "$key" -n pawproval-release Pawproval.zip
       - name: Publish
-        run: gh release create "v$VERSION" mac/Pawproval.zip --target "$GITHUB_SHA" --title "Pawproval $VERSION" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" Pawproval.zip Pawproval.zip.sig --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Pawproval $VERSION" --generate-notes

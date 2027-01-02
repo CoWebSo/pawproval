@@ -25,7 +25,7 @@ build() {
   local version=${1:-0}
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp Info.plist "$app/Contents/"
-  cp Pawproval.icns "$app/Contents/Resources/"
+  cp Pawproval.icns release-key.pub "$app/Contents/Resources/"
   plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
   compile -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/Pawproval"
@@ -49,7 +49,11 @@ case "${1:-}" in
     install
     ;;
   latest)
-    gh release download --repo CoWebSo/pawproval --pattern Pawproval.zip --dir "$build_dir"
+    gh release download --repo github.com/CoWebSo/pawproval --pattern Pawproval.zip --pattern Pawproval.zip.sig --dir "$build_dir"
+    # Whoever can change a release on GitHub still lacks the private half of the key.
+    echo "pawproval namespaces=\"pawproval-release\" $(cat release-key.pub)" > "$build_dir/signers"
+    ssh-keygen -Y verify -I pawproval -n pawproval-release -f "$build_dir/signers" \
+      -s "$build_dir/Pawproval.zip.sig" < "$build_dir/Pawproval.zip"
     ditto -x -k "$build_dir/Pawproval.zip" "$build_dir"
     codesign --verify --strict "$app"
     install

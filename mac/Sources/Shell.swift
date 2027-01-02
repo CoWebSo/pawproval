@@ -10,14 +10,15 @@ enum Shell {
         return path
     }
 
-    /// Returns the trimmed output, or nil if the command failed.
-    static func run(_ executable: String, _ arguments: String...) throws -> String? {
+    /// Returns the trimmed output, or nil if the command failed. The command can read the file `input`.
+    static func run(_ executable: String, _ arguments: String..., input: URL? = nil) throws -> String? {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        if let input { process.standardInput = try FileHandle(forReadingFrom: input) }
         try process.run()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()

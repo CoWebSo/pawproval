@@ -3,6 +3,9 @@ import Foundation
 /// Keeps track of the open workflow runs in every repository the user can read.
 actor Reader {
     private static let maxConcurrentRepositories = 8
+    private static let maxConcurrentRuns = 4
+    /// Per repository, and the most GitHub lists at once. Each run takes two requests.
+    private static let maxRuns = 100
     private static let openStatuses = ["waiting", "queued", "in_progress", "pending"]
 
     private enum Interval {
@@ -27,9 +30,11 @@ actor Reader {
 
         let isNearRateLimit = await api.isNearRateLimit
         let due = repositories.values.filter { isDue($0, isNearRateLimit: isNearRateLimit) }.map(\.name)
-        try await forEachRepository(due) { reader, name in
-            try await reader.recordingErrors(for: name) { try await reader.readOpenRuns(of: name) }
-            await reader.markAsRead(name)
+        _ = try await concurrently(due, atMost: Self.maxConcurrentRepositories) { name in
+            try await self.recordingErrors(for: name) {
+                try await self.readOpenRuns(of: name, isNearRateLimit: isNearRateLimit)
+            }
+            await self.markAsRead(name)
         }
         if !repositories.isEmpty { updatedAt = .now }
         return snapshot()
@@ -103,8 +108,8 @@ actor Reader {
         let names = Set(active.map(\.fullName))
         repositories = repositories.filter { names.contains($0.key) }
 
-        try await forEachRepository(Array(names)) { reader, name in
-            try await reader.recordingErrors(for: name) { try await reader.readWorkflows(of: name) }
+        _ = try await concurrently(Array(names), atMost: Self.maxConcurrentRepositories) { name in
+            try await self.recordingErrors(for: name) { try await self.readWorkflows(of: name) }
         }
     }
 
@@ -116,50 +121,57 @@ actor Reader {
 
     // MARK: Runs
 
-    private struct RunsResponse: Decodable { let workflowRuns: [WorkflowRun] }
+    private struct RunsResponse: Decodable { let totalCount: Int; let workflowRuns: [WorkflowRun] }
     private struct JobsResponse: Decodable { let jobs: [Job] }
 
-    private func readOpenRuns(of name: String) async throws {
+    private func readOpenRuns(of name: String, isNearRateLimit: Bool) async throws {
         let api = api
         let path = "/repos/\(name)/actions/runs"
 
-        // Keyed by id, because a run that changes status between two requests is in both responses.
-        let runs = try await withThrowingTaskGroup(of: RunsResponse.self) { group in
-            for status in Self.openStatuses {
-                group.addTask { try await api.get("\(path)?per_page=50&status=\(status)") }
-            }
-            return try await group.reduce(into: [Int: WorkflowRun]()) { runs, response in
-                for run in response.workflowRuns { runs[run.id] = run }
-            }
+        let responses: [RunsResponse] = try await concurrently(Self.openStatuses, atMost: Self.openStatuses.count) {
+            try await api.get("\(path)?per_page=\(Self.maxRuns)&status=\($0)")
         }
+        // Keyed by id, because a run that changes status between two requests is in both responses.
+        let found = Dictionary(
+            responses.flatMap(\.workflowRuns).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        // Approvals matter most, and what has waited longest.
+        let runs = found.values
+            .sorted { ($0.status == "waiting" ? 0 : 1, $0.id) < ($1.status == "waiting" ? 0 : 1, $1.id) }
+            .prefix(Self.maxRuns)
 
-        for previous in repositories[name]?.openRuns ?? [] where runs[previous.run.id] == nil {
+        let ids = Set(runs.map(\.id))
+        for previous in repositories[name]?.openRuns ?? [] where !ids.contains(previous.run.id) {
             await api.dropCache(under: "\(path)/\(previous.run.id)/")
         }
 
-        repositories[name]?.openRuns = try await withThrowingTaskGroup(of: OpenRun.self) { group in
-            for run in runs.values {
-                group.addTask {
-                    async let jobs: JobsResponse = api.get("\(path)/\(run.id)/jobs?per_page=100")
-                    async let deployments: [PendingDeployment] = api.get("\(path)/\(run.id)/pending_deployments")
-                    return try await OpenRun(run: run, jobs: jobs.jobs, deployments: deployments)
-                }
-            }
-            return try await group.reduce(into: []) { $0.append($1) }
+        repositories[name]?.openRuns = try await concurrently(Array(runs), atMost: Self.maxConcurrentRuns) { run in
+            // Leaves the rest of the limit to others. The next attempt is at the slower pace.
+            if !isNearRateLimit, await api.isNearRateLimit { throw GitHubError("GitHub’s rate limit is running low.") }
+            async let jobs: JobsResponse = api.get("\(path)/\(run.id)/jobs?per_page=100")
+            async let deployments: [PendingDeployment] = api.get("\(path)/\(run.id)/pending_deployments")
+            return try await OpenRun(run: run, jobs: jobs.jobs, deployments: deployments)
+        }
+
+        // Shown as an error, so a missing approval doesn't go unnoticed.
+        if found.count > Self.maxRuns || responses.contains(where: { $0.totalCount > Self.maxRuns }) {
+            throw GitHubError("There are too many open runs to read them all.")
         }
     }
 
     // MARK: Helpers
 
-    private func forEachRepository(
-        _ names: [String], _ body: @escaping @Sendable (Reader, String) async throws -> Void
-    ) async throws {
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            for (index, name) in names.enumerated() {
-                if index >= Self.maxConcurrentRepositories { try await group.next() }
-                group.addTask { try await body(self, name) }
+    /// Returns the results in the order they arrive.
+    private func concurrently<Element: Sendable, Result: Sendable>(
+        _ elements: [Element], atMost limit: Int, _ body: @escaping @Sendable (Element) async throws -> Result
+    ) async throws -> [Result] {
+        try await withThrowingTaskGroup(of: Result.self) { group in
+            var results: [Result] = []
+            for (index, element) in elements.enumerated() {
+                if index >= limit, let result = try await group.next() { results.append(result) }
+                group.addTask { try await body(element) }
             }
-            try await group.waitForAll()
+            for try await result in group { results.append(result) }
+            return results
         }
     }
 

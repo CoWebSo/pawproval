@@ -47,7 +47,7 @@ The app is installed to `~/Applications` and starts at login. You can turn that 
 
 You can also download `Pawproval.zip` from the [releases](https://github.com/CoWebSo/pawproval/releases). The app isn't notarised by Apple, so macOS blocks the first launch of a downloaded copy. Allow it in System Settings under Privacy & Security.
 
-New versions show up in the panel and are installed with one click. Pawproval checks for them once an hour, or when you click the version number. To uninstall, quit the app and delete it.
+New versions show up in the panel and are installed with one click. Pawproval checks for them once an hour, or when you click the version number. It installs only what was signed with the project's own key. To uninstall, quit the app and delete it.
 
 ## Privacy and access
 
@@ -66,7 +66,7 @@ mac/build.sh        # build, install and start
 mac/build.sh test   # run the tests
 ```
 
-Releases are built by the [Release workflow](.github/workflows/release.yml), which is started by hand with a version number.
+Releases are built by the [Release workflow](.github/workflows/release.yml), which is started by hand with a version number. It needs an environment named `release` on GitHub, limited to the branch `main`, with the secret `RELEASE_KEY`: the private half of [`release-key.pub`](mac/release-key.pub). Without that key no installed Pawproval accepts an update, so keep a copy of it in a safe place.
 
 This is a small side project. Issues and pull requests are welcome, but it may take a while until you get an answer.
 
