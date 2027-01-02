@@ -13,8 +13,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Look for changes to the code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.number }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A renamed file counts under both names.
+          names='.filename, (.previous_filename // empty)'
+          if [ -n "$PULL_REQUEST" ]; then
+            files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" --jq ".[] | $names")"
+          else
+            files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq ".files[] | $names")"
+          fi
+          if grep -qv '\.md$' <<< "$files"; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # Skipped if only Markdown files changed, which GitHub counts as passed. If that isn't known, the tests run.
   test:
     name: Test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-26
     timeout-minutes: 10
     permissions:
