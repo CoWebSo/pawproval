@@ -36,10 +36,11 @@ jobs:
           else
             files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq ".files[] | $names")"
           fi
-          if grep -qv '\.md$' <<< "$files"; then code=true; else code=false; fi
+          if grep -qvE '^docs/|\.md$|^\.github/workflows/test\.yml$' <<< "$files"; then code=true; else code=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  # Skipped if only Markdown files changed, which GitHub counts as passed. If that isn't known, the tests run.
+  # Skipped if only Markdown files, the project page in docs/ or this file changed, which GitHub counts as passed.
+  # If that isn't known, the tests run. Don't use [skip ci] instead: then a pull request waits for "Test" forever.
   test:
     name: Test
     needs: changes
